@@ -10,7 +10,15 @@
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
   /* ================================================================
-     dashboard_live.html — v1.15 (2026-10-31)
+     dashboard_live.html — v1.16 (2026-12-08)
+     Novità v1.16: riquadro AVVISI in cima alla pagina (viste completa e
+     solo treni). Legge le tabelle monitor_alert e monitor_run di Supabase,
+     riempite dal controllo giornaliero dei treni di classe 1 e 2, e compare
+     solo se ci sono avvisi importanti (treno non trovato, fermata saltata,
+     treno che compare dove non era previsto) o se il controllo non e'
+     aggiornato da oltre un giorno. Il collegamento porta a avvisi_treni.html.
+     Se la rete o il database non rispondono il riquadro resta nascosto.
+     v1.15 (2026-10-31)
      Novità v1.15: (1) il tabellone ViaggiaTreno ("vista classica") ha ora
      le righe cliccabili come quello RFI: aprono il dettaglio treno in
      nuova scheda. Prima non erano link, e quando il Monitor RFI e' giu'
@@ -345,6 +353,14 @@
   .loading, .vuoto, .errore { text-align: center; padding: 1.5rem 1rem; color: var(--text-muted); font-size: 0.82rem; }
   .errore { color: var(--red); }
 
+  /* --- Riquadro avvisi (v1.16) --- */
+  .avvisi-banner { background: rgba(255,138,76,0.10); border: 1px solid #9a5530; border-radius: 10px; padding: 0.7rem 0.9rem; margin-bottom: 1rem; font-size: 0.8rem; }
+  .avviso-titolo { font-weight: 600; color: #ff8a4c; margin-bottom: 0.35rem; }
+  .avviso-riga { font-size: 0.76rem; color: var(--text); margin-top: 2px; }
+  .avviso-riga b { font-family: var(--font-mono); }
+  .avviso-nota { font-size: 0.7rem; color: var(--amber); margin-top: 6px; }
+  .avviso-link { display: inline-block; margin-top: 8px; font-size: 0.72rem; color: #ff8a4c; text-decoration: underline; text-underline-offset: 2px; }
+
   footer { text-align: center; font-size: 0.68rem; color: var(--text-muted); margin-top: 2rem; font-family: var(--font-mono); line-height: 1.6; }
 </style>
 </head>
@@ -362,6 +378,8 @@
       <div class="ultimo-agg" id="ultimoAggEl"></div>
     </div>
   </header>
+
+  <div id="bannerAvvisi" class="avvisi-banner" style="display:none;"></div>
 
   <div id="modPreferiti">
   <div class="section-label mod-treni" id="sectionPreferiti" style="display:none;">⭐ Treni preferiti</div>
@@ -440,7 +458,7 @@
   <footer>
     Bus: dati ATAC/Roma Mobilita' in tempo reale (via proxy Cloudflare)<br>
     Treni: dati Monitor RFI (via proxy Deno) · dettaglio treno da ViaggiaTreno · aggiornamento automatico<br>
-    <span style="opacity:0.6">dashboard_live.html v1.15</span>
+    <span style="opacity:0.6">dashboard_live.html v1.16</span>
   </footer>
 
 </div>
@@ -461,7 +479,8 @@ document.title = { treni: 'Treni — Monitor Live', bus: 'Bus — Monitor Live',
 })();
 
 // ================================================================
-// dashboard_live.html — v1.15 (2026-10-31)
+// dashboard_live.html — v1.16 (2026-12-08)
+// Novità v1.16: riquadro avvisi sui treni di classe 1 e 2 (vedi caricaAvvisi).
 // Novità v1.13: stazione di default del tabellone treni = Orte prima delle 12, Tiburtina dopo.
 // Novità v1.15: righe del tabellone ViaggiaTreno cliccabili; Andata/Ritorno dei treni separato da quello dei bus.
 // Novità v1.12: TRENI_PREFERITI_FISSI (7 treni, sempre nel pannello
@@ -1364,6 +1383,66 @@ function selModalita(modalita) {
 }
 
 // ================================================================
+// AVVISI sui treni di classe 1 e 2 (v1.16)
+// Legge monitor_alert / monitor_run di Supabase (riempite dal controllo
+// giornaliero su GitHub Actions) e mostra un riquadro in cima solo se ci
+// sono avvisi importanti. Se rete o database non rispondono il riquadro
+// resta nascosto: non deve mai disturbare il resto della pagina.
+// ================================================================
+const AVVISI_URL = 'https://ppjmwwnywxesxnqqaryt.supabase.co/rest/v1';
+const AVVISI_KEY = 'sb_publishable_ppQxHMlhZmEsKpeHgHUHww_i4cxVSjp';
+const NOMI_AVVISI = {
+  'ROMA TIBURTINA': 'Tiburtina', 'ROMA TERMINI': 'Termini', 'ROMA OSTIENSE': 'Ostiense',
+  'FIUMICINO AEROPORTO': 'Fiumicino', 'ROMA NOMENTANA LL': 'Nomentana', 'ORTE': 'Orte',
+  'GALLESE IN TEVERINA': 'Gallese', 'CIVITA CASTELLANA-MAGLIANO': 'Civita Castellana',
+  'POGGIO MIRTETO': 'Poggio Mirteto', 'FARA SABINA-MONTELIBRETTI': 'Fara Sabina',
+  'MONTEROTONDO-MENTANA': 'Monterotondo',
+};
+
+function nomeAvviso(s) {
+  const t = String(s || '').trim();
+  return NOMI_AVVISI[t] || t.toLowerCase().replace(/(^|[ \-'\/])\S/g, c => c.toUpperCase());
+}
+
+async function avvisiGet(percorso) {
+  const r = await fetch(`${AVVISI_URL}/${percorso}`, { headers: { apikey: AVVISI_KEY } });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+
+async function caricaAvvisi() {
+  const el = document.getElementById('bannerAvvisi');
+  try {
+    const oggi = new Date().toLocaleDateString('sv-SE');
+    const [lista, run] = await Promise.all([
+      avvisiGet(`monitor_alert?select=data_treno,numero_treno,tipo,stazione,osservato&data_treno=gte.${oggi}&tipo=in.(assente,non_ferma,nuovo_passaggio)&order=data_treno,numero_treno`),
+      avvisiGet('monitor_run?select=eseguito_il,nota&order=eseguito_il.desc&limit=1'),
+    ]);
+    const vecchio = !run.length || run[0].nota !== 'ok' || (Date.now() - new Date(run[0].eseguito_il).getTime()) > 36 * 3600 * 1000;
+    if (!lista.length && !vecchio) { el.style.display = 'none'; return; }
+
+    const giorni = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
+    const righe = lista.slice(0, 3).map(a => {
+      const d = new Date(a.data_treno + 'T12:00');
+      const quando = `${giorni[d.getDay()]} ${d.getDate()}`;
+      const testo = a.tipo === 'non_ferma' ? `non ferma a ${nomeAvviso(a.stazione)}`
+        : a.tipo === 'assente' ? 'non trovato'
+        : `compare a ${nomeAvviso(a.stazione)} alle ${a.osservato}`;
+      return `<div class="avviso-riga"><b>${a.numero_treno}</b> · ${quando}: ${testo}</div>`;
+    }).join('');
+    const altri = lista.length > 3 ? `<div class="avviso-riga">e altri ${lista.length - 3}</div>` : '';
+    const nota = vecchio ? '<div class="avviso-nota">Il controllo automatico non risulta aggiornato da oltre un giorno.</div>' : '';
+    const titolo = lista.length
+      ? `⚠ ${lista.length} ${lista.length === 1 ? 'avviso' : 'avvisi'} sui tuoi treni`
+      : '⚠ Controllo avvisi non aggiornato';
+    el.innerHTML = `<div class="avviso-titolo">${titolo}</div>${righe}${altri}${nota}<a href="avvisi_treni.html" class="avviso-link">Vedi tutti gli avvisi</a>`;
+    el.style.display = 'block';
+  } catch (e) {
+    el.style.display = 'none';
+  }
+}
+
+// ================================================================
 // AVVIO
 // ================================================================
 function aggiornaTutto() {
@@ -1378,6 +1457,7 @@ function aggiornaTutto() {
   if (MOSTRA_TRENI) {
     caricaTreniRFI();
     caricaPreferitiPannello();
+    caricaAvvisi();
   }
 
   // Nessun refresh automatico in pagina (solo l'orologio si aggiorna
@@ -1420,7 +1500,10 @@ if (MOSTRA_BUS) {
   }
 }
 
-if (MOSTRA_TRENI) caricaTreniRFI();
+if (MOSTRA_TRENI) {
+  caricaTreniRFI();
+  caricaAvvisi();
+}
 
 const oraIniziale = new Date();
 document.getElementById('ultimoAggEl').textContent =
