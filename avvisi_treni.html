@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#14171c">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚠️</text></svg>">
+<title>Avvisi treni — Monitor Treni</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<style>
+/* ================================================================
+   avvisi_treni.html — v1.0 (2026-12-08)
+   Novità v1.0: prima versione. Legge dalle tabelle monitor_alert e
+   monitor_run (controllo giornaliero su GitHub Actions) e mostra gli
+   avvisi sui treni di classe 1 e 2, raggruppati per giorno e treno.
+   Identità: sfondo neutro comune, accento arancio.
+   ================================================================ */
+:root{--bg:#14171c;--p:#1c2029;--f:#0e1015;--r:#2a2f3a;--al:#ff8a4c;--ald:#9a5530;--t:#e8e6df;--m:#7d828c;--red:#e2574c;--grn:#4caf7d;--amb:#f0b429;--mono:'JetBrains Mono',monospace;--sans:'IBM Plex Sans',sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--t);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+.w{max-width:720px;margin:0 auto;padding:1rem 1rem 3rem}
+header{padding:1.1rem 0 .9rem;border-bottom:1px solid var(--r);margin-bottom:1rem}
+.tt{font-family:var(--mono);font-weight:700;font-size:1.25rem;color:var(--al)}
+.sub{font-size:.75rem;color:var(--m);margin-top:.3rem;font-family:var(--mono)}
+.sub.warn{color:var(--amb)}
+button{font-family:var(--sans);cursor:pointer;color:var(--m);background:var(--p);border:1px solid var(--r);border-radius:6px;font-size:.78rem;padding:.4rem .75rem}
+button.on{background:rgba(255,138,76,.13);border-color:var(--ald);color:var(--al);font-weight:600}
+.chs{display:flex;gap:6px;margin-bottom:.6rem}
+.sm{font-size:.75rem;color:var(--m);margin:.5rem 0 .9rem;font-family:var(--mono)}
+.gg{font-size:.82rem;font-weight:600;margin:1.3rem 0 .5rem;text-transform:capitalize}
+.cd{background:var(--p);border:1px solid var(--r);border-radius:12px;padding:.7rem .85rem;margin-bottom:.5rem}
+.nu{display:inline-block;font-family:var(--mono);font-weight:700;font-size:.95rem;color:var(--al);text-decoration:underline;text-decoration-color:var(--ald);text-underline-offset:2px;margin-bottom:.35rem}
+.it{border-left:3px solid var(--m);padding:.15rem 0 .15rem .6rem;margin-top:.4rem}
+.it b{display:block;font-size:.82rem;font-weight:600}
+.it span{display:block;font-size:.74rem;color:var(--m);margin-top:1px}
+.k-assente{border-color:var(--red)}
+.k-non_ferma{border-color:var(--al)}
+.k-nuovo_passaggio{border-color:var(--grn)}
+.k-orario,.k-percorrenza{border-color:#4a5060}
+.vu{text-align:center;padding:2rem 1rem;color:var(--m);font-size:.85rem;line-height:1.5}
+.er{color:var(--red)}
+footer{text-align:center;font-size:.66rem;color:var(--m);margin-top:2rem;font-family:var(--mono);line-height:1.7}
+footer a{color:var(--m)}
+</style>
+</head>
+<body>
+<div class="w">
+<header><div class="tt">AVVISI TRENI</div><div class="sub" id="sub">controllo in corso…</div></header>
+<div class="chs" id="flt"><button data-k="imp">Da guardare</button><button data-k="tutti">Tutti</button></div>
+<div class="sm" id="sm"></div>
+<div id="out"><div class="vu">Caricamento…</div></div>
+<footer><a href="dashboard_live.html">Torna a Monitor Live</a><br>treni di classe 1 e 2 · controllo automatico ogni notte<br>avvisi_treni.html v1.0</footer>
+</div>
+<script>
+// ================================================================
+// avvisi_treni.html — v1.0 (2026-12-08)
+// ================================================================
+const sb=supabase.createClient("https://ppjmwwnywxesxnqqaryt.supabase.co","sb_publishable_ppQxHMlhZmEsKpeHgHUHww_i4cxVSjp");
+const $=id=>document.getElementById(id);
+const NOMI={'ROMA TIBURTINA':'Tiburtina','ROMA TERMINI':'Termini','ROMA OSTIENSE':'Ostiense','FIUMICINO AEROPORTO':'Fiumicino','ROMA NOMENTANA LL':'Nomentana','ORTE':'Orte','GALLESE IN TEVERINA':'Gallese','CIVITA CASTELLANA-MAGLIANO':'Civita Castellana','POGGIO MIRTETO':'Poggio Mirteto','FARA SABINA-MONTELIBRETTI':'Fara Sabina','MONTEROTONDO-MENTANA':'Monterotondo'};
+const IMP=['assente','non_ferma','nuovo_passaggio'];
+let ALERTS=[],tutti=false;
+
+function nm(s){s=String(s||'').trim();return NOMI[s]||s.toLowerCase().replace(/(^|[ \-'\/])\S/g,c=>c.toUpperCase())}
+function pulisci(t){return String(t||'').replace(/[A-ZÀ-Ù][A-ZÀ-Ù.'\/ -]*[A-ZÀ-Ù]/g,m=>nm(m))}
+function esc(s){return String(s==null?'':s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
+function quando(iso){return new Date(iso).toLocaleString('it-IT',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}
+
+function voce(a){
+ let t,d='';
+ if(a.tipo==='assente'){t='Treno non trovato';d=pulisci(a.dettaglio)}
+ else if(a.tipo==='non_ferma'){t='Non ferma a '+nm(a.stazione);d='previsto alle '+esc(a.atteso)}
+ else if(a.tipo==='nuovo_passaggio'){t='Compare a '+nm(a.stazione)+' alle '+esc(a.osservato);d='non era previsto nel percorso di riferimento'}
+ else if(a.tipo==='orario'){t='Partenza spostata a '+nm(a.stazione);d='previsto '+esc(a.atteso)+', osservato '+esc(a.osservato)}
+ else{
+  const m=String(a.dettaglio||'').match(/Tratto (.+?) -> (.+?):/),df=parseInt(a.osservato)-parseInt(a.atteso);
+  t='Tratto '+(m?nm(m[1])+' → '+nm(m[2]):nm(a.stazione));
+  d=esc(a.atteso)+' previsti, '+esc(a.osservato)+' osservati ('+(df>0?'+':'')+df+' min)';
+ }
+ return '<div class="it k-'+a.tipo+'"><b>'+t+'</b><span>'+d+'</span></div>';
+}
+
+function render(){
+ const imp=ALERTS.filter(a=>IMP.includes(a.tipo)),min=ALERTS.length-imp.length,lista=tutti?ALERTS:imp;
+ [...$('flt').children].forEach(b=>b.className=(b.dataset.k==='tutti')===tutti?'on':'');
+ $('sm').textContent=imp.length+' da guardare · '+min+' variazioni minori'+(tutti?'':' (nascoste)');
+ if(!lista.length){
+  $('out').innerHTML='<div class="vu">'+(ALERTS.length?'Nessun avviso importante: i treni controllati fanno le fermate previste.<br>Ci sono '+min+' variazioni minori di orario: premi Tutti per vederle.':'Nessun avviso: i treni controllati risultano regolari.')+'</div>';
+  return;
+ }
+ const perGiorno={};
+ lista.forEach(a=>{((perGiorno[a.data_treno]=perGiorno[a.data_treno]||{})[a.numero_treno]=perGiorno[a.data_treno][a.numero_treno]||[]).push(a)});
+ $('out').innerHTML=Object.keys(perGiorno).sort().map(g=>{
+  const d=new Date(g+'T12:00').toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long'});
+  return '<div class="gg">'+d+'</div>'+Object.keys(perGiorno[g]).sort((x,y)=>x-y).map(n=>
+   '<div class="cd"><a class="nu" href="dettaglio_treno.html?numero='+encodeURIComponent(n)+'" target="_blank" rel="noopener">'+esc(n)+'</a>'+perGiorno[g][n].map(voce).join('')+'</div>').join('');
+ }).join('');
+}
+
+$('flt').onclick=e=>{if(e.target.dataset.k){tutti=e.target.dataset.k==='tutti';render()}};
+
+(async function(){
+ const [al,run]=await Promise.all([
+  sb.from('monitor_alert').select('*').order('data_treno').order('numero_treno'),
+  sb.from('monitor_run').select('*').order('eseguito_il',{ascending:false}).limit(1)
+ ]);
+ if(al.error){$('out').innerHTML='<div class="vu er">Errore: '+esc(al.error.message)+'</div>';$('sub').textContent='dati non disponibili';return}
+ ALERTS=al.data||[];
+ const r=(run.data||[])[0];
+ if(!r){$('sub').textContent='nessun controllo eseguito finora'}
+ else{
+  const ore=(Date.now()-new Date(r.eseguito_il).getTime())/36e5;
+  $('sub').textContent='ultimo controllo: '+quando(r.eseguito_il)+(ore>36?' · non aggiornato da oltre un giorno':'');
+  if(ore>36||r.nota!=='ok')$('sub').className='sub warn';
+ }
+ render();
+})();
+</script>
+</body>
+</html>
