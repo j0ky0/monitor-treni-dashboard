@@ -10,7 +10,15 @@
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
   /* ================================================================
-     dashboard_live.html — v1.16 (2026-12-08)
+     dashboard_live.html — v1.17 (2026-12-12)
+     Novità v1.17: riquadro AVVISI: (1) accanto al numero del treno compare
+     la TRATTA con gli orari (es. "Fiumicino 15:12 → Orte 17:25"), letta dalla
+     colonna `tratta` di monitor_alert (assente negli avvisi vecchi: in quel
+     caso non compare). (2) Il messaggio di controllo non aggiornato ora
+     distingue i due casi: controllo vecchio di oltre un giorno oppure
+     ultimo controllo chiuso con errori (prima diceva sempre "da oltre un
+     giorno"). Conteggi allineati ad avvisi_treni.html v1.1.
+     v1.16 (2026-12-08)
      Novità v1.16: riquadro AVVISI in cima alla pagina (viste completa e
      solo treni). Legge le tabelle monitor_alert e monitor_run di Supabase,
      riempite dal controllo giornaliero dei treni di classe 1 e 2, e compare
@@ -358,6 +366,7 @@
   .avviso-titolo { font-weight: 600; color: #ff8a4c; margin-bottom: 0.35rem; }
   .avviso-riga { font-size: 0.76rem; color: var(--text); margin-top: 2px; }
   .avviso-riga b { font-family: var(--font-mono); }
+  .avviso-tratta { font-size: 0.68rem; color: var(--text-muted); margin-left: 2px; }
   .avviso-nota { font-size: 0.7rem; color: var(--amber); margin-top: 6px; }
   .avviso-link { display: inline-block; margin-top: 8px; font-size: 0.72rem; color: #ff8a4c; text-decoration: underline; text-underline-offset: 2px; }
 
@@ -458,7 +467,7 @@
   <footer>
     Bus: dati ATAC/Roma Mobilita' in tempo reale (via proxy Cloudflare)<br>
     Treni: dati Monitor RFI (via proxy Deno) · dettaglio treno da ViaggiaTreno · aggiornamento automatico<br>
-    <span style="opacity:0.6">dashboard_live.html v1.16</span>
+    <span style="opacity:0.6">dashboard_live.html v1.17</span>
   </footer>
 
 </div>
@@ -479,8 +488,9 @@ document.title = { treni: 'Treni — Monitor Live', bus: 'Bus — Monitor Live',
 })();
 
 // ================================================================
-// dashboard_live.html — v1.16 (2026-12-08)
-// Novità v1.16: riquadro avvisi sui treni di classe 1 e 2 (vedi caricaAvvisi).
+// dashboard_live.html — v1.17 (2026-12-12)
+// Novità v1.17: avvisi con tratta e orari; messaggio distinto per controllo vecchio / chiuso con errori (vedi caricaAvvisi).
+// v1.16 (2026-12-08): riquadro avvisi sui treni di classe 1 e 2 (vedi caricaAvvisi).
 // Novità v1.13: stazione di default del tabellone treni = Orte prima delle 12, Tiburtina dopo.
 // Novità v1.15: righe del tabellone ViaggiaTreno cliccabili; Andata/Ritorno dei treni separato da quello dei bus.
 // Novità v1.12: TRENI_PREFERITI_FISSI (7 treni, sempre nel pannello
@@ -1404,6 +1414,11 @@ function nomeAvviso(s) {
   return NOMI_AVVISI[t] || t.toLowerCase().replace(/(^|[ \-'\/])\S/g, c => c.toUpperCase());
 }
 
+// Nomi in maiuscolo dentro un testo (es. la tratta) -> nomi brevi, riusando nomeAvviso.
+function pulisciTratta(t) {
+  return String(t || '').replace(/[A-ZÀ-Ù][A-ZÀ-Ù.'\/ -]*[A-ZÀ-Ù]/g, m => nomeAvviso(m));
+}
+
 async function avvisiGet(percorso) {
   const r = await fetch(`${AVVISI_URL}/${percorso}`, { headers: { apikey: AVVISI_KEY } });
   if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -1414,11 +1429,18 @@ async function caricaAvvisi() {
   const el = document.getElementById('bannerAvvisi');
   try {
     const oggi = new Date().toLocaleDateString('sv-SE');
+    const filtro = `&data_treno=gte.${oggi}&tipo=in.(assente,non_ferma,nuovo_passaggio)&order=data_treno,numero_treno`;
+    const base = 'monitor_alert?select=data_treno,numero_treno,tipo,stazione,osservato';
+    // v1.17: la colonna `tratta` puo' non esistere ancora: in quel caso si riprova senza.
+    const leggiAvvisi = avvisiGet(`${base},tratta${filtro}`).catch(() => avvisiGet(`${base}${filtro}`));
     const [lista, run] = await Promise.all([
-      avvisiGet(`monitor_alert?select=data_treno,numero_treno,tipo,stazione,osservato&data_treno=gte.${oggi}&tipo=in.(assente,non_ferma,nuovo_passaggio)&order=data_treno,numero_treno`),
+      leggiAvvisi,
       avvisiGet('monitor_run?select=eseguito_il,nota&order=eseguito_il.desc&limit=1'),
     ]);
-    const vecchio = !run.length || run[0].nota !== 'ok' || (Date.now() - new Date(run[0].eseguito_il).getTime()) > 36 * 3600 * 1000;
+    const nessunControllo = !run.length;
+    const scaduto = !nessunControllo && (Date.now() - new Date(run[0].eseguito_il).getTime()) > 36 * 3600 * 1000;
+    const conErrori = !nessunControllo && !scaduto && run[0].nota !== 'ok';
+    const vecchio = nessunControllo || scaduto || conErrori;
     if (!lista.length && !vecchio) { el.style.display = 'none'; return; }
 
     const giorni = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
@@ -1428,13 +1450,16 @@ async function caricaAvvisi() {
       const testo = a.tipo === 'non_ferma' ? `non ferma a ${nomeAvviso(a.stazione)}`
         : a.tipo === 'assente' ? 'non trovato'
         : `compare a ${nomeAvviso(a.stazione)} alle ${a.osservato}`;
-      return `<div class="avviso-riga"><b>${a.numero_treno}</b> · ${quando}: ${testo}</div>`;
+      const tratta = a.tratta ? ` <span class="avviso-tratta">${pulisciTratta(a.tratta)}</span>` : '';
+      return `<div class="avviso-riga"><b>${a.numero_treno}</b> · ${quando}: ${testo}${tratta}</div>`;
     }).join('');
     const altri = lista.length > 3 ? `<div class="avviso-riga">e altri ${lista.length - 3}</div>` : '';
-    const nota = vecchio ? '<div class="avviso-nota">Il controllo automatico non risulta aggiornato da oltre un giorno.</div>' : '';
+    const nota = scaduto || nessunControllo
+      ? `<div class="avviso-nota">${nessunControllo ? 'Nessun controllo automatico registrato finora.' : 'Il controllo automatico non risulta aggiornato da oltre un giorno.'}</div>`
+      : conErrori ? '<div class="avviso-nota">L\'ultimo controllo automatico si è chiuso con errori: gli avvisi potrebbero essere incompleti.</div>' : '';
     const titolo = lista.length
       ? `⚠ ${lista.length} ${lista.length === 1 ? 'avviso' : 'avvisi'} sui tuoi treni`
-      : '⚠ Controllo avvisi non aggiornato';
+      : conErrori ? '⚠ Ultimo controllo chiuso con errori' : '⚠ Controllo avvisi non aggiornato';
     el.innerHTML = `<div class="avviso-titolo">${titolo}</div>${righe}${altri}${nota}<a href="avvisi_treni.html" class="avviso-link">Vedi tutti gli avvisi</a>`;
     el.style.display = 'block';
   } catch (e) {
