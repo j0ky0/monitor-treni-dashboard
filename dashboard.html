@@ -9,7 +9,8 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <style>
 /* ================================================================
-   dashboard.html (Statistiche) — v3.2 (2026-11-25)
+   dashboard.html (Statistiche) — v4.0 (2026-12-26)
+   Novità v4.0: tocca un treno per il dettaglio fermata per fermata.
    Novità v3.2: nessuna modifica alla pagina; le interrogazioni ora
    leggono dalla copia veloce di storico_treni_dedup (fix timeout).
    Novità v3.1: menu Da/A per cambiare gli estremi dell'analisi.
@@ -63,32 +64,39 @@ button.on{background:rgba(167,139,250,.14);border-color:var(--vd);color:var(--v)
 .vu{text-align:center;padding:2rem 1rem;color:var(--m);font-size:.82rem}.er{color:var(--red)}
 .ex{display:flex;gap:6px;flex-wrap:wrap}.ex select{flex:1;min-width:120px;background:var(--f);color:var(--t);border:1px solid var(--r);border-radius:6px;padding:.45rem;font-size:.78rem;font-family:var(--sans)}
 footer{text-align:center;font-size:.66rem;color:var(--m);margin-top:2rem;font-family:var(--mono);line-height:1.6}
+.cd[data-n]{cursor:pointer}.cd[data-n]:focus-visible,.fm:focus-visible{outline:2px solid var(--v)}
+.fm{display:block;width:100%;text-align:left;color:var(--t);margin-bottom:4px;padding:.55rem .7rem}
+.fm.es{border-left:3px solid var(--v)}
+.fm span{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.fm b{font-family:var(--mono);font-weight:500;white-space:nowrap}
+.fm small{display:none;color:var(--m);font-family:var(--mono);margin-top:.4rem;line-height:1.7}
+.fm[aria-expanded=true] small{display:block}
 </style>
 </head>
 <body>
 <div class="w">
 <header><div class="tt">STATISTICHE RITARDI</div><div class="sub" id="agg">…</div></header>
-<div class="seg" id="sd"><button data-d="andata">Andata</button><button data-d="ritorno">Ritorno</button></div>
+<div id="fl"><div class="seg" id="sd"><button data-d="andata">Andata</button><button data-d="ritorno">Ritorno</button></div>
 <div class="tr" id="tr"></div>
 <div class="lab">Estremi dell'analisi</div><div class="ex"><select id="xa"></select><select id="xb"></select><button id="rs">Ripristina</button></div>
 <div class="lab">Classe</div><div class="chs" id="cc"></div>
-<div class="lab">Periodo</div><div class="chs" id="cg"></div>
-<div class="lab">Mostra</div><div class="chs" id="cv"></div>
+</div><div class="lab">Periodo</div><div class="chs" id="cg"></div>
+<div id="fv"><div class="lab">Mostra</div><div class="chs" id="cv"></div></div>
 <div class="sm" id="sm"></div>
 <div id="ls"></div>
-<footer>dati ViaggiaTreno · ritardi in minuti, p90 = il 90% delle corse è sotto questo valore<br>dashboard.html v3.2</footer>
+<footer>dati ViaggiaTreno · ritardi in minuti, p90 = il 90% delle corse è sotto questo valore<br>dashboard.html v4.0</footer>
 </div>
 <script>
 // ================================================================
-// dashboard.html (Statistiche) — v3.2 (2026-11-25)
-// Novità v3.2: nessuna modifica al codice, vedi CHANGELOG.md.
+// dashboard.html (Statistiche) — v4.0 (2026-12-26)
+// Novità v4.0: scheda del treno con le statistiche per fermata (stats_fermate_treno).
 // ================================================================
 const sb=supabase.createClient("https://ppjmwwnywxesxnqqaryt.supabase.co","sb_publishable_ppQxHMlhZmEsKpeHgHUHww_i4cxVSjp");
 const CL={"294":3,"531":3,"540":5,"598":1,"4095":3,"4097":1,"4105":4,"4106":2,"4107":1,"4110":5,"4150":5,"4151":3,"4155":3,"4156":2,"4158":1,"4196":4,"4256":1,"4520":4,"4521":2,"4523":1,"4530":2,"4534":2,"4539":4,"4719":1,"4721":1,"4731":4,"4732":2,"4733":4,"4734":3,"4736":2,"8528":2,"8968":4,"9326":2,"9328":2,"9432":2,"9434":2,"9508":4,"9556":2,"9560":2,"9660":2,"9662":2,"9944":4,"9954":4,"9992":4,"9994":4,"20395":4,"20397":4,"20405":4,"20411":3,"20423":2,"20439":2,"20485":4,"20491":4,"20493":4,"20497":3,"20503":3,"20509":3,"20517":4,"20523":4,"20529":4,"20539":4,"20547":1,"20665":4,"20675":2,"20677":1,"20683":3,"20687":3,"20693":3,"20703":1,"20711":1,"20717":2,"20721":2,"20731":4,"21379":4,"9563":4};
 const NOMI={'FIRENZE SANTA MARIA NOVELLA':'Firenze','VITERBO PORTA FIORENTINA':'Viterbo','FIUMICINO AEROPORTO':'Fiumicino','CHIUSI-CHIANCIANO TERME':'Chiusi','TERONTOLA CORTONA':'Terontola','PERUGIA PONTE S.GIOVANNI':'Perugia','FARA SABINA-MONTELIBRETTI':'Fara Sabina','ROMA TERMINI':'Roma Termini','ROMA TIBURTINA':'Tiburtina','ROMA OSTIENSE':'Ostiense'};
 const P={andata:['ORTE','ROMA TIBURTINA'],ritorno:['ROMA TIBURTINA','ORTE']};
 const $=id=>document.getElementById(id);
-let st={dir:'andata',cls:new Set([1,2]),ord:'o',gg:30,fer:true,vista:'treni',a:null,b:null},tratte=[],nums=[];
+let st={dir:'andata',cls:new Set([1,2]),ord:'o',gg:30,fer:true,vista:'treni',a:null,b:null,treno:null,an:false},seq=0,tratte=[],nums=[];
 function nm(s){return NOMI[s]||String(s).toLowerCase().replace(/(^|[ -])\S/g,c=>c.toUpperCase())}
 function f(v){if(v==null)return'—';const x=Math.round(v*10)/10;return(x>0?'+':'')+String(x).replace('.',',')+"'"}
 function cl(t){return CL[t.numero_treno]??CL[t.alias_di]??null}
@@ -98,7 +106,7 @@ function chip(box,items,fn){$(box).innerHTML=items.map(i=>'<button class="'+(i[2
 function ui(){
  [...$('sd').children].forEach(b=>b.className=b.dataset.d===st.dir?'on':'');
  chip('cc',[1,2,3,4,5].map(c=>[c,c,st.cls.has(c)]),k=>{k=+k;st.cls.has(k)?st.cls.delete(k):st.cls.add(k)});
- chip('cg',[7,30,90].map(g=>[g,g+' giorni',st.gg===g]).concat([['fer','Solo feriali',st.fer]]),k=>{if(k==='fer')st.fer=!st.fer;else st.gg=+k});
+ chip('cg',[7,30,90].map(g=>[g,g+' giorni',st.gg===g]).concat([['fer','Solo feriali',st.fer]],st.treno?[['an','Escludi giorni anomali',st.an]]:[]),k=>{if(k==='an')st.an=!st.an;else if(k==='fer')st.fer=!st.fer;else st.gg=+k});
  chip('cv',[['treni','Treni',st.vista==='treni'],['giorni','Giorni',st.vista==='giorni'],['o','Ordina per orario',st.ord==='o'&&st.vista==='treni'],['p','Ordina per peggiori',st.ord==='p'&&st.vista==='treni']],k=>{if(k==='o'||k==='p'){st.ord=k;st.vista='treni'}else st.vista=k});
  {const [ea,eb]=ext();$('tr').textContent=nm(ea)+' → '+nm(eb);
   [['xa',ea],['xb',eb]].forEach(([id,v])=>{$(id).innerHTML=(staz.includes(v)?staz:[v].concat(staz)).map(s=>'<option value="'+s+'"'+(s===v?' selected':'')+'>'+nm(s)+'</option>').join('')})}
@@ -122,14 +130,29 @@ function trend(r){
 }
 function card(r,t){
  const n=nodi(r,t),[a,b]=ext(),k=cl(t),sa=r.n_part-r.n;
- return '<div class="cd"><div class="hd"><span class="nu">'+r.numero_treno+'<span class="ct">classe '+(k||'—')+'</span></span><span class="ro">'+n[0].n+' → '+n[n.length-1].n+'</span></div>'+linea(n)
+ return '<div class="cd" tabindex="0" role="button" data-n="'+r.numero_treno+'"><div class="hd"><span class="nu">'+r.numero_treno+'<span class="ct">classe '+(k||'—')+'</span></span><span class="ro">'+n[0].n+' → '+n[n.length-1].n+'</span></div>'+linea(n)
  +'<div class="bx2"><div class="bx"><small>Partenza '+nm(a)+'</small><b>'+f(r.mediana_part)+'</b><span>p90 '+f(r.p90_part)+'</span></div><div class="bx"><small>Arrivo '+nm(b)+'</small><b>'+f(r.mediana_arr)+'</b><span>p90 '+f(r.p90_arr)+'</span></div></div>'
  +'<div class="bar"><div style="width:'+(r.pct_entro5||0)+'%;background:var(--grn)"></div><div style="width:'+(r.pct_6_15||0)+'%;background:var(--amb)"></div><div style="width:'+(r.pct_oltre15||0)+'%;background:var(--red)"></div></div>'
  +'<div class="lg"><span>'+(r.pct_entro5||0)+"% entro 5'</span><span>"+(r.pct_6_15||0)+"% 6-15'</span><span>"+(r.pct_oltre15||0)+"% oltre 15'</span></div>"
  +'<div class="ft"><span>'+trend(r)+'</span><span>'+(r.n<10?'<span class="tg am">pochi dati</span>':'')+r.n+' corse'+(sa>0?' · '+sa+' senza arrivo':'')+(t.alias_di?' · ex '+t.alias_di:'')+'</span></div></div>';
 }
+async function scheda(my){
+ const box=$('ls'),n=st.treno,t=tratte.find(x=>x.numero_treno===n)||{},[a,b]=ext();
+ const testa='<button id="bk">Torna ai treni</button><div class="sm">Treno '+n+(t.origine?', '+nm(t.origine)+' → '+nm(t.destinazione):'')+'</div>';
+ box.innerHTML=testa+'<div class="vu">Caricamento…</div>';$('sm').textContent='';
+ const {data,error}=await sb.rpc('stats_fermate_treno',{p_numero_treno:n,p_giorni:st.gg,p_solo_feriali:st.fer,p_escludi_anomale:st.an});
+ if(my!==seq)return;
+ if(error){box.innerHTML=testa+'<div class="vu er">Errore: '+error.message+'</div>';return}
+ if(!data.length){box.innerHTML=testa+'<div class="vu">Nessun dato nel periodo: prova con 90 giorni.</div>';return}
+ box.innerHTML=testa+'<div class="sm">Ritardo per fermata: mediana e p90. Tocca una fermata per il resto.'+(t.alias_di?' Le corse col vecchio numero '+t.alias_di+' non sono incluse.':'')+'</div>'
+ +data.map(r=>{const c=r.p90>15?'var(--red)':r.p90>5?'var(--amb)':'var(--grn)',es=r.nome_stazione_fermata===a||r.nome_stazione_fermata===b;
+  return '<button class="fm'+(es?' es':'')+'" aria-expanded="false"><span>'+nm(r.nome_stazione_fermata)+'<b>'+f(r.mediana)+' <span style="color:'+c+'">p90 '+f(r.p90)+'</span></b></span><small>media '+f(r.media)+', deviazione standard '+(r.dev_std==null?'—':String(r.dev_std).replace('.',','))+'<br>minimo '+f(r.minimo)+', massimo '+f(r.massimo)+'<br>'+r.n+' rilevazioni'+(r.n<10?' (pochi dati)':'')+(r.tutti_zero?'<br>sempre 0: dato da verificare':'')+'</small></button>'}).join('');
+}
+function apri(n){history.pushState({t:n},'');st.treno=n;render();scrollTo(0,0)}
+addEventListener('popstate',e=>{st.treno=e.state&&e.state.t||null;render()});
 async function render(){
- ui();
+ const my=++seq;ui();$('fl').hidden=$('fv').hidden=!!st.treno;
+ if(st.treno)return scheda(my);
  const box=$('ls'),ts=tratte.filter(t=>(st.a||st.b)?(cl(t)==null||st.cls.has(cl(t))):(t.direzione===st.dir&&st.cls.has(cl(t))));
  box.innerHTML='<div class="vu">Caricamento…</div>';$('sm').textContent='';
  if(!ts.length){box.innerHTML='<div class="vu">Nessun treno con queste classi: accendine un\'altra.</div>';return}
@@ -137,6 +160,7 @@ async function render(){
  const [a,b]=ext(),per=st.gg+' giorni'+(st.fer?' feriali':'');if(a===b){box.innerHTML='<div class="vu">Scegli due stazioni diverse.</div>';return}
  if(st.vista==='giorni'){
   const {data,error}=await sb.rpc('riepilogo_giorni',{p_treni:nums,p_staz_partenza:a,p_staz_arrivo:b,p_giorni:st.gg,p_solo_feriali:st.fer});
+  if(my!==seq)return;
   if(error){box.innerHTML='<div class="vu er">Errore: '+error.message+'</div>';return}
   $('sm').textContent=data.length+' giorni · arrivo a '+nm(b)+' · ultimi '+per;
   box.innerHTML=data.map(g=>{
@@ -147,13 +171,18 @@ async function render(){
   return;
  }
  const {data,error}=await sb.rpc('riepilogo_tratta',{p_treni:nums,p_staz_partenza:a,p_staz_arrivo:b,p_giorni:st.gg,p_solo_feriali:st.fer,p_escludi_anomale:false});
+ if(my!==seq)return;
  if(error){box.innerHTML='<div class="vu er">Errore: '+error.message+'</div>';return}
  const by=Object.fromEntries(ts.map(t=>[t.numero_treno,t])),rows=data.filter(r=>by[r.numero_treno]);
  rows.sort(st.ord==='o'?(x,y)=>(x.orario_partenza||'').localeCompare(y.orario_partenza||''):(x,y)=>(y.p90_arr??-99)-(x.p90_arr??-99));
  $('sm').textContent=rows.length+' treni · ultimi '+per;
  box.innerHTML=rows.map(r=>card(r,by[r.numero_treno])).join('')||'<div class="vu">Nessun treno con dati per questa tratta nel periodo scelto.</div>';
 }
+$('ls').onkeydown=e=>{const c=e.target.closest('.cd[data-n]');if(c&&(e.key==='Enter'||e.key===' ')){e.preventDefault();apri(c.dataset.n)}};
 $('ls').onclick=async e=>{
+ if(e.target.closest('#bk')){history.back();return}
+ const m=e.target.closest('.fm');if(m){m.setAttribute('aria-expanded',m.getAttribute('aria-expanded')!=='true');return}
+ const c=e.target.closest('.cd[data-n]');if(c){apri(c.dataset.n);return}
  const g=e.target.closest('.gg');if(!g)return;
  const w=g.parentElement,ex=w.querySelector('.dt');if(ex){ex.remove();return}
  const [a,b]=ext(),{data,error}=await sb.rpc('giorno_tratta',{p_giorno:g.dataset.g,p_treni:nums,p_staz_partenza:a,p_staz_arrivo:b});
